@@ -28,6 +28,7 @@ class LlmPrompts {
         'List EVERY ingredient mentioned in the text — err on inclusion over omission. '
         'Preserve quantities and units as stated. '
         'If no quantity is stated, list the ingredient name alone. '
+        'List only food as ingredients, not bowls, pans or other equipment. '
         'The video title describes the dish style — do not extract title words as separate ingredients. '
         'Directions should be concise imperative steps. '
         'Ignore greetings, promotions, and non-recipe content.';
@@ -55,6 +56,7 @@ class LlmPrompts {
         'List EVERY ingredient mentioned in the text — err on inclusion over omission. '
         'Preserve quantities and units as stated. '
         'If no quantity is stated, list the ingredient name alone. '
+        'List only food as ingredients, not bowls, pans or other equipment. '
         'The video title describes the dish style — do not extract title words as separate ingredients. '
         'Directions should be concise imperative steps. '
         '${describeJson ? 'If no recipe found: {"title":null,"ingredients":[],"directions":[]}' : 'If there is no recipe, leave the title out and both lists empty.'}';
