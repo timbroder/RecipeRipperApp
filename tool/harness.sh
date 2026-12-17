@@ -36,13 +36,22 @@ fi
 # Automation and can hang on a white screen. Profile is also closer to the
 # shipped app (AOT-compiled). flutter drive --profile builds the app but then
 # can't find it, so build with flutter build ios first and hand flutter drive
-# the binary. Keep the phone unlocked: a locked phone fails the launch, and
-# locking it mid-run slows transcription badly.
+# the binary. The phone has to be unlocked when the app launches, so wait for
+# that after the build: auto-lock can kick in while it's building.
 flutter build ios --profile --target="$target" --dart-define=VIDEO_URL="$url"
 app=build/ios/iphoneos/Runner.app  # where flutter build ios puts it
 if [[ ! -d "$app" ]]; then
   echo "Built, but $app is missing." >&2
   exit 1
+fi
+is_locked() {
+  local state
+  state="$(xcrun devicectl device info lockState --device "$device" 2>/dev/null || true)"
+  [[ "$state" == *"passcodeRequired: true"* ]]
+}
+if is_locked; then
+  echo "The phone is locked. Unlock it and keep the screen on to start the run."
+  while is_locked; do sleep 1; done
 fi
 exec flutter drive --profile --use-application-binary="$app" \
   --driver="$driver" --target="$target" -d "$device" \
