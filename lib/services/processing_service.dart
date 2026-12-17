@@ -210,7 +210,12 @@ class ProcessingService {
       );
 
       // Step 2: Request speech permission and transcribe audio to text
+      final askedAt = DateTime.now();
       final hasPermission = await _speechService.requestPermission();
+      PipelineTrace.record('speech.permission', {
+        'granted': hasPermission,
+        'ms': DateTime.now().difference(askedAt).inMilliseconds,
+      });
       if (!hasPermission) {
         throw Exception(
           'Speech recognition permission denied. '

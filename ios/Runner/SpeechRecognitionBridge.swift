@@ -31,7 +31,22 @@ class SpeechRecognitionBridge: NSObject {
                 return
             }
             let language = args["language"] as? String ?? "en-US"
-            transcribeAudio(audioPath: audioPath, language: language, result: result)
+            let contextualStrings = args["contextualStrings"] as? [String] ?? []
+            Task { @MainActor in
+                do {
+                    if let transcript = try await SpeechAnalyzerTranscription.transcribe(
+                        fileURL: URL(fileURLWithPath: audioPath),
+                        language: language,
+                        contextualStrings: contextualStrings
+                    ) {
+                        result(transcript)
+                        return
+                    }
+                } catch {
+                    print("SpeechAnalyzer failed, using SFSpeechRecognizer: \(error)")
+                }
+                self.transcribeAudio(audioPath: audioPath, language: language, result: result)
+            }
         case "isAvailable":
             checkAvailability(result: result)
         default:
@@ -40,7 +55,13 @@ class SpeechRecognitionBridge: NSObject {
     }
 
     /// Request speech recognition permission
+    ///
+    /// Doesn't ask again when it's already granted.
     private func requestPermission(result: @escaping FlutterResult) {
+        if SFSpeechRecognizer.authorizationStatus() == .authorized {
+            result(true)
+            return
+        }
         SFSpeechRecognizer.requestAuthorization { status in
             DispatchQueue.main.async {
                 switch status {
@@ -60,7 +81,8 @@ class SpeechRecognitionBridge: NSObject {
         result(speechRecognizer?.isAvailable ?? false)
     }
 
-    /// Transcribe audio file to text
+    /// Transcribe audio file to text with SFSpeechRecognizer, for when
+    /// `SpeechAnalyzerTranscription` can't be used.
     private func transcribeAudio(audioPath: String, language: String, result: @escaping FlutterResult) {
         let fileURL = URL(fileURLWithPath: audioPath)
 
@@ -155,7 +177,125 @@ class SpeechRecognitionBridge: NSObject {
     }
 }
 
-/// Builds the full transcript from on-device speech recognition results.
+/// Transcribes with SpeechAnalyzer (iOS 26).
+///
+/// Two transcribers hear the same audio. `SpeechTranscriber` is fast and
+/// punctuates lists, which keeps ingredients apart ("25 grams of jalapeno,
+/// buffalo ranch seasoning"), but it ignores contextual strings.
+/// `DictationTranscriber` uses them, so it's better on food names. The Dart
+/// side (`TranscriptCorrector`) takes the first as the transcript and checks
+/// its unsure words against the second.
+enum SpeechAnalyzerTranscription {
+    /// Returns nil if this device doesn't have the speech model for the
+    /// language. It doesn't download one.
+    static func transcribe(
+        fileURL: URL,
+        language: String,
+        contextualStrings: [String]
+    ) async throws -> [String: Any]? {
+        let called = Date()
+        let locale = Locale(identifier: language)
+        guard SpeechTranscriber.isAvailable,
+              has(locale, in: await SpeechTranscriber.installedLocales)
+        else { return nil }
+
+        let transcriber = SpeechTranscriber(
+            locale: locale,
+            transcriptionOptions: [],
+            reportingOptions: [],
+            attributeOptions: [.audioTimeRange, .transcriptionConfidence]
+        )
+        var modules: [any SpeechModule] = [transcriber]
+
+        var dictation: DictationTranscriber?
+        if has(locale, in: await DictationTranscriber.installedLocales) {
+            let secondPass = DictationTranscriber(
+                locale: locale,
+                contentHints: [],
+                transcriptionOptions: [],
+                reportingOptions: [],
+                attributeOptions: [.audioTimeRange, .transcriptionConfidence]
+            )
+            modules.append(secondPass)
+            dictation = secondPass
+        }
+
+        // Collect results while the file is analyzed, noting when each
+        // transcriber finishes (seconds from the start).
+        let started = Date()
+        let setup = started.timeIntervalSince(called)
+        let words = Task { () -> ([SpokenWord], Double) in
+            let words = try await transcriber.results.reduce(into: []) { $0 += SpokenWord.words(in: $1.text) }
+            return (words, Date().timeIntervalSince(started))
+        }
+        let secondPassWords = Task { [dictation] () -> ([SpokenWord], Double) in
+            guard let dictation else { return ([], 0) }
+            let words = try await dictation.results.reduce(into: []) { $0 += SpokenWord.words(in: $1.text) }
+            return (words, Date().timeIntervalSince(started))
+        }
+
+        let analyzer = SpeechAnalyzer(modules: modules)
+        let context = AnalysisContext()
+        context.contextualStrings[.general] = contextualStrings
+        do {
+            try await analyzer.setContext(context)
+            if let end = try await analyzer.analyzeSequence(from: try AVAudioFile(forReading: fileURL)) {
+                try await analyzer.finalizeAndFinish(through: end)
+            } else {
+                await analyzer.cancelAndFinishNow()
+            }
+        } catch {
+            words.cancel()
+            secondPassWords.cancel()
+            throw error
+        }
+
+        let (first, firstSeconds) = try await words.value
+        let (second, secondSeconds) = try await secondPassWords.value
+        return [
+            "words": first.map(\.map),
+            "secondPassWords": second.map(\.map),
+            "seconds": [
+                "transcriber": firstSeconds,
+                "secondPass": secondSeconds,
+                "total": Date().timeIntervalSince(started),
+                "setup": setup,
+            ],
+        ]
+    }
+
+    private static func has(_ locale: Locale, in installed: [Locale]) -> Bool {
+        installed.contains { $0.identifier(.bcp47) == locale.identifier(.bcp47) }
+    }
+}
+
+/// A piece of a transcript with its time in the audio: usually one word, with
+/// any punctuation and spacing around it.
+struct SpokenWord {
+    let text: String
+    let start: Double
+    let end: Double
+    let confidence: Double
+
+    static func words(in text: AttributedString) -> [SpokenWord] {
+        text.runs.map { run in
+            let time = run.audioTimeRange
+            return SpokenWord(
+                text: String(text[run.range].characters),
+                start: time?.start.seconds ?? 0,
+                end: time?.end.seconds ?? 0,
+                confidence: run.transcriptionConfidence ?? 1
+            )
+        }
+    }
+
+    /// The keys `SpokenWord.fromMap` in Dart reads.
+    var map: [String: Any] {
+        ["text": text, "start": start, "end": end, "confidence": confidence]
+    }
+}
+
+/// Builds the full transcript from SFSpeechRecognizer's on-device results.
 ///
 /// The on-device recognizer processes long audio in segments, and each
 /// segment's partial results start over (e.g. 3→558 chars, then 4→279 chars

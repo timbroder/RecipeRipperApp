@@ -108,3 +108,21 @@ class GeneratedRecipeTests: XCTestCase {
     XCTAssertEqual(recipe["directions"] as? [String], [])
   }
 }
+
+class SpokenWordTests: XCTestCase {
+
+  // SpokenWord.fromMap in Dart reads these keys.
+  func testMapHasTheKeysDartReads() {
+    let map = SpokenWord(text: " ranch", start: 10.2, end: 10.4, confidence: 0.7).map
+
+    XCTAssertEqual(Set(map.keys), ["text", "start", "end", "confidence"])
+    XCTAssertEqual(map["text"] as? String, " ranch")
+    XCTAssertEqual(map["confidence"] as? Double, 0.7)
+  }
+
+  func testWordsCoverTheWholeText() {
+    let words = SpokenWord.words(in: AttributedString("Mix it up."))
+
+    XCTAssertEqual(words.map(\.text).joined(), "Mix it up.")
+  }
+}
