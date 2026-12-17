@@ -250,13 +250,11 @@ class LlmRecipeExtractionService {
       'imperativeDirections': imperativeDirections,
       'autoAddedIngredients':
           crossRef.autoAddedIngredients.map(_describeIngredient).toList(),
+      'fullNames': crossRef.fullNames,
       'warnings': crossRef.warnings,
     });
 
-    // Merge auto-added ingredients
-    if (crossRef.autoAddedIngredients.isNotEmpty) {
-      ingredients = [...ingredients, ...crossRef.autoAddedIngredients];
-    }
+    ingredients = crossRef.applyTo(ingredients);
 
     // Build metadata
     final metadata = (existingMetadata ?? RecipeMetadata()).copyWith(

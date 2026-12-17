@@ -340,6 +340,94 @@ void main() {
       });
     });
 
+    group('kinds of meat', () {
+      CrossReferenceResult check(
+        List<String> items,
+        String direction, {
+        String? title,
+        String? sourceText,
+      }) =>
+          CrossReferenceChecker.check(
+            ingredients: [for (final item in items) Ingredient(item: item)],
+            directions: [Direction(stepNumber: 1, text: direction)],
+            title: title,
+            sourceText: sourceText,
+          );
+
+      // From a harness run: the model listed "10 slices bacon", and "beef"
+      // was added as an ingredient of its own.
+      test('names the bacon instead of adding beef', () {
+        final ingredients = [
+          Ingredient(item: 'chicken breast', quantity: 2, unit: 'pound'),
+          Ingredient(item: 'bacon', quantity: 10, unit: 'slice', order: 1),
+          Ingredient(item: 'cooked rice', quantity: 500, unit: 'gram'),
+        ];
+        final result = CrossReferenceChecker.check(
+          ingredients: ingredients,
+          directions: [
+            Direction(stepNumber: 1, text: 'Cook the chicken breast.'),
+            Direction(stepNumber: 2, text: 'Chop 10 slices of bacon.'),
+            Direction(stepNumber: 3, text: 'Add the cooked rice.'),
+          ],
+          title: 'Chicken Bacon Fried Rice',
+          sourceText: 'grab yourself some beef bacon gonna chop up 10 slices '
+              'Godshalls\nBEEF BACON\nCURED BEEF PLATES',
+        );
+
+        expect(result.autoAddedIngredients, isEmpty);
+        expect(result.warnings, isEmpty);
+
+        final applied = result.applyTo(ingredients);
+        expect(applied.map((i) => i.item),
+            ['chicken breast', 'beef bacon', 'cooked rice']);
+        expect(applied[1].quantity, 10);
+        expect(applied[1].unit, 'slice');
+        expect(applied[1].order, 1);
+      });
+
+      test('still adds a meat that is used on its own', () {
+        final result = check(
+          ['bacon'],
+          'Brown the beef, then add the beef to the bacon.',
+          sourceText: 'ground beef and beef bacon',
+        );
+        expect(result.fullNames, isEmpty);
+        expect(result.autoAddedIngredients.map((i) => i.item), ['beef']);
+      });
+
+      test("doesn't read a dish name as a kind of meat", () {
+        final result = check(
+          ['bacon', 'rice'],
+          'Fry the bacon and rice.',
+          title: 'Chicken Bacon Fried Rice',
+          sourceText: 'start with the chicken bacon fried rice',
+        );
+        expect(result.fullNames, isEmpty);
+        expect(result.autoAddedIngredients.map((i) => i.item), ['chicken']);
+      });
+
+      test('leaves an ingredient that already names its meat', () {
+        final result = check(
+          ['turkey bacon'],
+          'Fry the turkey bacon.',
+          sourceText: 'or use beef bacon',
+        );
+        expect(result.fullNames, isEmpty);
+        expect(result.autoAddedIngredients, isEmpty);
+      });
+
+      test("doesn't join foods that aren't one ingredient", () {
+        // Transcripts leave out commas: "salt pepper" is two ingredients.
+        final result = check(
+          ['pepper'],
+          'Season.',
+          sourceText: 'add some salt pepper',
+        );
+        expect(result.fullNames, isEmpty);
+        expect(result.autoAddedIngredients.map((i) => i.item), ['salt']);
+      });
+    });
+
     group('sourceText cross-referencing', () {
       test('auto-adds food words from raw source text', () {
         // The transcript may mention "beans" even if the LLM directions

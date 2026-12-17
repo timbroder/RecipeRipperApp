@@ -390,12 +390,10 @@ class ProcessingService {
         );
 
         if (crossRef.autoAddedIngredients.isNotEmpty ||
+            crossRef.fullNames.isNotEmpty ||
             crossRef.warnings.isNotEmpty) {
           recipe = recipe.copyWith(
-            ingredients: [
-              ...recipe.ingredients,
-              ...crossRef.autoAddedIngredients,
-            ],
+            ingredients: crossRef.applyTo(recipe.ingredients),
             metadata: recipe.metadata?.copyWith(
               warnings: crossRef.warnings.isNotEmpty ? crossRef.warnings : null,
             ),

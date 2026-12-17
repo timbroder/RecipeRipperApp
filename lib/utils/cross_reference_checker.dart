@@ -9,12 +9,26 @@ class CrossReferenceResult {
   final List<String> warnings;
   final List<Ingredient> autoAddedIngredients;
 
+  /// Ingredients whose name was missing the kind of meat, and their full
+  /// name: "bacon" → "beef bacon". Keyed by the item as it was.
+  final Map<String, String> fullNames;
+
   CrossReferenceResult({
     required this.unusedIngredients,
     required this.missingIngredients,
     required this.warnings,
     required this.autoAddedIngredients,
+    this.fullNames = const {},
   });
+
+  /// The ingredients with their full names, plus the ones that were missing.
+  List<Ingredient> applyTo(List<Ingredient> ingredients) => [
+        for (final i in ingredients)
+          fullNames.containsKey(i.item)
+              ? i.copyWith(item: fullNames[i.item])
+              : i,
+        ...autoAddedIngredients,
+      ];
 }
 
 /// Checks cross-references between ingredients and directions to find
@@ -73,6 +87,20 @@ class CrossReferenceChecker {
     'edamame pasta',
     'nutritional yeast',
     'green beans',
+  };
+
+  // Meats that also name the kind of another food ("beef bacon").
+  static const _meats = {'beef', 'pork', 'chicken', 'turkey', 'lamb'};
+
+  // Foods that come in different meats.
+  static const _meatFoods = {
+    'bacon',
+    'sausage',
+    'broth',
+    'stock',
+    'bouillon',
+    'jerky',
+    'meatball',
   };
 
   /// Normalize a word to its singular form for matching.
@@ -201,6 +229,7 @@ class CrossReferenceChecker {
     final unusedIngredients = <String>[];
     final missingIngredients = <String>[];
     final autoAddedIngredients = <Ingredient>[];
+    final fullNames = <String, String>{};
 
     // Combine all direction text
     final directionsText = directions.map((d) => d.text).join(' ');
@@ -273,6 +302,21 @@ class CrossReferenceChecker {
         }
       }
 
+      // "beef" in "beef bacon" isn't a missing ingredient; it's the kind of
+      // bacon.
+      final named = _nameMeatKind(
+        word,
+        text: [directionsText, if (sourceText != null) sourceText].join(' '),
+        title: title,
+        ingredients: ingredients,
+      );
+      if (named != null) {
+        if (named.fullName != named.item) {
+          fullNames.putIfAbsent(named.item, () => named.fullName);
+        }
+        continue;
+      }
+
       missingIngredients.add(word);
       warnings.add('Missing ingredient: $word');
 
@@ -306,7 +350,48 @@ class CrossReferenceChecker {
       missingIngredients: missingIngredients,
       warnings: warnings,
       autoAddedIngredients: autoAddedIngredients,
+      fullNames: fullNames,
     );
+  }
+
+  /// If [meat] mostly appears in [text] right before one of the ingredients
+  /// ("beef bacon"), returns that ingredient's item and its full name. An
+  /// ingredient that already names its meat ("turkey bacon") keeps its name.
+  static ({String item, String fullName})? _nameMeatKind(
+    String meat, {
+    required String text,
+    required String? title,
+    required List<Ingredient> ingredients,
+  }) {
+    if (!_meats.contains(meat)) return null;
+
+    // A dish name lists its foods: in "Chicken Bacon Fried Rice", the chicken
+    // isn't a kind of bacon.
+    var lower = text.toLowerCase();
+    if (title != null && title.isNotEmpty) {
+      lower = lower.replaceAll(title.toLowerCase(), ' ');
+    }
+
+    final mentions = RegExp('\\b$meat\\b').allMatches(lower).length;
+    for (final ingredient in ingredients) {
+      final words = ingredient.item.toLowerCase().split(RegExp(r'\s+'));
+      for (final food in words) {
+        if (!_meatFoods.contains(_singularize(food))) continue;
+        final together = RegExp(
+          '\\b$meat\\s+${RegExp.escape(_singularize(food))}',
+        ).allMatches(lower).length;
+        if (together * 2 <= mentions) continue;
+
+        final at = ingredient.item.toLowerCase().indexOf(food);
+        return (
+          item: ingredient.item,
+          fullName: words.any(_meats.contains)
+              ? ingredient.item
+              : ingredient.item.replaceRange(at, at, '$meat '),
+        );
+      }
+    }
+    return null;
   }
 
   /// Check if a food word (or its component words) appears in any existing

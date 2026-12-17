@@ -169,6 +169,8 @@ void printEvent(Map<String, dynamic> event) {
       final added = d['autoAddedIngredients'] as List;
       print('Cross-reference added: '
           '${added.isEmpty ? 'nothing' : added.join(', ')}');
+      final fullNames = d['fullNames'] as Map<String, dynamic>? ?? {};
+      fullNames.forEach((item, name) => print('Full name: "$item" → "$name"'));
       final warnings = d['warnings'] as List;
       if (warnings.isNotEmpty) {
         print('Warnings:\n${indent(warnings.join('\n'))}');
