@@ -7,9 +7,14 @@ void main() {
       test('contains extraction rules', () {
         final instructions = LlmPrompts.fullExtractionInstructions();
         expect(instructions, contains('extract recipes'));
-        expect(instructions, contains('JSON'));
-        expect(instructions, contains('ingredients'));
-        expect(instructions, contains('directions'));
+        expect(instructions, contains('ingredient'));
+        expect(instructions, contains('Directions'));
+      });
+
+      test("leaves the output format to the service's structured output", () {
+        expect(
+            LlmPrompts.fullExtractionInstructions(), isNot(contains('JSON')));
+        expect(LlmPrompts.fullExtractionInstructions(), isNot(contains('{')));
       });
     });
 
@@ -33,6 +38,7 @@ void main() {
       test('combines instructions and user prompt', () {
         final prompt = LlmPrompts.fullExtractionPrompt('Mix flour and sugar');
         expect(prompt, contains('extract recipes'));
+        expect(prompt, contains('into JSON. Output format: {"title":"NAME"'));
         expect(prompt, contains('Mix flour and sugar'));
       });
     });
@@ -41,7 +47,9 @@ void main() {
       test('contains description-specific rules', () {
         final instructions = LlmPrompts.descriptionOnlyInstructions();
         expect(instructions, contains('video descriptions'));
-        expect(instructions, contains('JSON'));
+        expect(instructions, contains('If there is no recipe'));
+        expect(instructions, isNot(contains('JSON')));
+        expect(instructions, isNot(contains('{')));
       });
     });
 

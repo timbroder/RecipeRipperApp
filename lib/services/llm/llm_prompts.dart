@@ -8,13 +8,20 @@ import 'dart:convert';
 ///
 /// Output uses flat ingredient strings ("2 tablespoons olive oil") instead of
 /// structured objects to save tokens within the 4K context window.
+///
+/// Foundation Models is given the output's structure by the iOS bridge
+/// (`GeneratedRecipe`), so its instructions don't describe JSON. The combined
+/// prompts, for services that return plain text, do.
 class LlmPrompts {
+  static const _jsonFormat =
+      'Output format: {"title":"NAME","ingredients":["AMOUNT ITEM","AMOUNT ITEM"],"directions":["STEP","STEP"]} ';
+
   // ── Full extraction (transcript + OCR + description) ──
 
   /// System instructions for full recipe extraction.
-  static String fullExtractionInstructions() {
-    return 'You extract recipes from cooking video text into JSON. '
-        'Output format: {"title":"NAME","ingredients":["AMOUNT ITEM","AMOUNT ITEM"],"directions":["STEP","STEP"]} '
+  static String fullExtractionInstructions({bool describeJson = false}) {
+    return 'You extract recipes from cooking video text'
+        '${describeJson ? ' into JSON. $_jsonFormat' : '. '}'
         'List EVERY ingredient mentioned in the text — err on inclusion over omission. '
         'Preserve quantities and units as stated (e.g. "1 can beans", "0.5 cup cashews", "juice of 1 lemon"). '
         'If no quantity is stated, list the ingredient name alone. '
@@ -32,22 +39,22 @@ class LlmPrompts {
 
   /// Combined prompt for services that don't support separate instructions.
   static String fullExtractionPrompt(String text, {String? videoTitle}) {
-    return '${fullExtractionInstructions()}\n\n'
+    return '${fullExtractionInstructions(describeJson: true)}\n\n'
         '${fullExtractionUserPrompt(text, videoTitle: videoTitle)}';
   }
 
   // ── Description-only extraction (fast path) ──
 
   /// System instructions for description-only extraction.
-  static String descriptionOnlyInstructions() {
-    return 'You extract recipes from video descriptions into JSON. '
-        'Output format: {"title":"NAME","ingredients":["AMOUNT ITEM","AMOUNT ITEM"],"directions":["STEP","STEP"]} '
+  static String descriptionOnlyInstructions({bool describeJson = false}) {
+    return 'You extract recipes from video descriptions'
+        '${describeJson ? ' into JSON. $_jsonFormat' : '. '}'
         'List EVERY ingredient mentioned in the text — err on inclusion over omission. '
         'Preserve quantities and units as stated (e.g. "1 can beans", "0.5 cup cashews", "juice of 1 lemon"). '
         'If no quantity is stated, list the ingredient name alone. '
         'The video title describes the dish style — do not extract title words as separate ingredients. '
         'Directions should be concise imperative steps. '
-        'If no recipe found: {"title":null,"ingredients":[],"directions":[]}';
+        '${describeJson ? 'If no recipe found: {"title":null,"ingredients":[],"directions":[]}' : 'If there is no recipe, leave the title out and both lists empty.'}';
   }
 
   /// User prompt for description-only extraction.
@@ -65,7 +72,7 @@ class LlmPrompts {
     String description, {
     String? videoTitle,
   }) {
-    return '${descriptionOnlyInstructions()}\n\n'
+    return '${descriptionOnlyInstructions(describeJson: true)}\n\n'
         '${descriptionOnlyUserPrompt(description, videoTitle: videoTitle)}';
   }
 

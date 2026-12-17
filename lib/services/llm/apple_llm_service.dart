@@ -62,7 +62,7 @@ class AppleLlmService extends LlmService {
     });
     try {
       final response = await _channel.invokeMethod<String>(
-        'generateText',
+        'generateRecipe',
         {
           'prompt': prompt,
           'instructions': instructions,

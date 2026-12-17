@@ -2,8 +2,27 @@ import Flutter
 import UIKit
 import FoundationModels
 
+/// What the model fills in for a recipe.
+///
+/// With structured output the framework holds the model to this shape, so the
+/// answer always has these fields. Asked to write JSON as plain text instead,
+/// the model sometimes returned all the right content in JSON that wouldn't
+/// parse. The property names are the JSON keys the Dart side reads
+/// (`LlmExtractionResult.fromJson`).
+@Generable(description: "A recipe extracted from a cooking video")
+struct GeneratedRecipe {
+    @Guide(description: "The name of the dish")
+    var title: String?
+
+    @Guide(description: "Every ingredient, each as one string with its amount first when stated")
+    var ingredients: [String]
+
+    @Guide(description: "The steps in order, each as one concise imperative sentence")
+    var directions: [String]
+}
+
 /// Bridge for Apple Foundation Models.
-/// Provides on-device LLM text generation via FoundationModels framework.
+/// Provides on-device recipe extraction via FoundationModels framework.
 class FoundationModelsBridge: NSObject {
     private var channel: FlutterMethodChannel?
 
@@ -17,14 +36,14 @@ class FoundationModelsBridge: NSObject {
             switch call.method {
             case "isAvailable":
                 self?.checkAvailability(result: result)
-            case "generateText":
+            case "generateRecipe":
                 guard let args = call.arguments as? [String: Any],
                       let prompt = args["prompt"] as? String else {
                     result(FlutterError(code: "INVALID_ARGS", message: "Missing prompt", details: nil))
                     return
                 }
                 let instructions = args["instructions"] as? String
-                self?.generateText(prompt: prompt, instructions: instructions, result: result)
+                self?.generateRecipe(prompt: prompt, instructions: instructions, result: result)
             default:
                 result(FlutterMethodNotImplemented)
             }
@@ -47,7 +66,8 @@ class FoundationModelsBridge: NSObject {
         }
     }
 
-    private func generateText(prompt: String, instructions: String?, result: @escaping FlutterResult) {
+    /// Returns the recipe as a JSON string.
+    private func generateRecipe(prompt: String, instructions: String?, result: @escaping FlutterResult) {
         Task {
             do {
                 let session: LanguageModelSession
@@ -57,8 +77,8 @@ class FoundationModelsBridge: NSObject {
                     session = LanguageModelSession()
                 }
 
-                let response = try await session.respond(to: prompt)
-                result(response.content)
+                let response = try await session.respond(to: prompt, generating: GeneratedRecipe.self)
+                result(response.rawContent.jsonString)
             } catch let error as LanguageModelSession.GenerationError {
                 switch error {
                 case .exceededContextWindowSize:

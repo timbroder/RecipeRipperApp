@@ -1,3 +1,4 @@
+import FoundationModels
 import XCTest
 
 @testable import Runner
@@ -75,5 +76,35 @@ class TranscriptAccumulatorTests: XCTestCase {
 
     XCTAssertTrue(transcript.completedSegments.isEmpty)
     XCTAssertEqual(transcript.text, "Mix the flour and sugar together")
+  }
+}
+
+class GeneratedRecipeTests: XCTestCase {
+
+  private func json(_ recipe: GeneratedRecipe) throws -> [String: Any] {
+    let data = Data(recipe.generatedContent.jsonString.utf8)
+    return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+  }
+
+  // LlmExtractionResult.fromJson in Dart reads these keys.
+  func testJSONHasTheKeysDartReads() throws {
+    let recipe = try json(
+      GeneratedRecipe(
+        title: "Chicken \"Bacon\" Fried Rice",
+        ingredients: ["2 pounds chicken breast", "25 g jalapeño"],
+        directions: ["Cook the chicken.", "Mix the sauce."]))
+
+    XCTAssertEqual(recipe["title"] as? String, "Chicken \"Bacon\" Fried Rice")
+    XCTAssertEqual(
+      recipe["ingredients"] as? [String], ["2 pounds chicken breast", "25 g jalapeño"])
+    XCTAssertEqual(recipe["directions"] as? [String], ["Cook the chicken.", "Mix the sauce."])
+  }
+
+  func testNoRecipeIsValidJSONWithoutATitle() throws {
+    let recipe = try json(GeneratedRecipe(title: nil, ingredients: [], directions: []))
+
+    XCTAssertNil(recipe["title"] as? String)
+    XCTAssertEqual(recipe["ingredients"] as? [String], [])
+    XCTAssertEqual(recipe["directions"] as? [String], [])
   }
 }
