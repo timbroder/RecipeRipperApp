@@ -10,6 +10,8 @@ import 'package:video_player/video_player.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 
 import '../models/recipe.dart';
+import '../utils/youtube_stream_picker.dart';
+import 'pipeline_trace.dart';
 import 'video_page_extractor.dart';
 import 'web_recipe_extractor.dart';
 
@@ -25,6 +27,22 @@ class WebRecipeExtracted extends DownloadResult {
   final Recipe recipe;
   final String extractionMethod;
   WebRecipeExtracted(this.recipe, this.extractionMethod);
+}
+
+/// What a URL turned into after [VideoService.prepareFromUrl].
+sealed class PreparedSource {}
+
+/// A downloaded video, ready for `ProcessingService.processVideo`.
+class PreparedVideo extends PreparedSource {
+  final VideoMetadata metadata;
+  PreparedVideo(this.metadata);
+}
+
+/// A recipe scraped directly from a web page; there's no video to process.
+class PreparedWebRecipe extends PreparedSource {
+  final Recipe recipe;
+  final String extractionMethod;
+  PreparedWebRecipe(this.recipe, this.extractionMethod);
 }
 
 /// Exception thrown when video operations fail
@@ -226,6 +244,27 @@ class VideoService {
   ///
   /// Returns [VideoDownloaded] for video files, or [WebRecipeExtracted]
   /// if a recipe was found directly on an HTML page.
+  /// Download [url] and, if it's a video, extract its metadata (title,
+  /// description, duration, thumbnail).
+  ///
+  /// This is everything the app does with a shared URL before processing.
+  /// The video preview screen and the pipeline harness both call it.
+  Future<PreparedSource> prepareFromUrl(
+    String url, {
+    ProgressCallback? onProgress,
+  }) async {
+    final result = await downloadVideo(url, onProgress: onProgress);
+    switch (result) {
+      case VideoDownloaded(:final filePath):
+        onProgress?.call(1.0, 'Extracting video information...');
+        return PreparedVideo(
+          await extractMetadata(filePath, sourceUrl: url),
+        );
+      case WebRecipeExtracted(:final recipe, :final extractionMethod):
+        return PreparedWebRecipe(recipe, extractionMethod);
+    }
+  }
+
   Future<DownloadResult> downloadVideo(
     String url, {
     ProgressCallback? onProgress,
@@ -250,6 +289,30 @@ class VideoService {
     }
   }
 
+  /// Normalizes YouTube URLs to a format youtube_explode_dart can parse.
+  /// Handles Shorts, mobile, and other non-standard URL formats.
+  String _normalizeYouTubeUrl(String url) {
+    final uri = Uri.parse(url);
+    final pathSegments = uri.pathSegments;
+
+    // Handle youtube.com/shorts/VIDEO_ID
+    if (pathSegments.length >= 2 && pathSegments[0] == 'shorts') {
+      return 'https://www.youtube.com/watch?v=${pathSegments[1]}';
+    }
+
+    // Handle youtube.com/live/VIDEO_ID
+    if (pathSegments.length >= 2 && pathSegments[0] == 'live') {
+      return 'https://www.youtube.com/watch?v=${pathSegments[1]}';
+    }
+
+    // Handle youtube.com/embed/VIDEO_ID
+    if (pathSegments.length >= 2 && pathSegments[0] == 'embed') {
+      return 'https://www.youtube.com/watch?v=${pathSegments[1]}';
+    }
+
+    return url;
+  }
+
   /// Downloads a YouTube video
   Future<String> _downloadYouTubeVideo(
     String url, {
@@ -258,8 +321,11 @@ class VideoService {
     try {
       onProgress?.call(0.1, 'Fetching video information...');
 
+      // Normalize Shorts/live/embed URLs to standard watch?v= format
+      final normalizedUrl = _normalizeYouTubeUrl(url);
+
       // Get video metadata
-      final video = await _youtubeExplode.videos.get(url);
+      final video = await _youtubeExplode.videos.get(normalizedUrl);
       _lastVideoTitle = video.title;
       _lastVideoDescription = video.description;
 
@@ -268,13 +334,6 @@ class VideoService {
       // Get manifest and select best quality
       final manifest =
           await _youtubeExplode.videos.streamsClient.getManifest(video.id);
-
-      if (manifest.muxed.isEmpty) {
-        throw VideoException('No suitable video stream found',
-            code: 'NO_STREAM');
-      }
-
-      final streamInfo = manifest.muxed.withHighestBitrate();
 
       onProgress?.call(0.3, 'Downloading video...');
 
@@ -288,23 +347,40 @@ class VideoService {
       final fileName = '${DateTime.now().millisecondsSinceEpoch}.mp4';
       final filePath = '${videosDir.path}/$fileName';
 
-      // Download video stream
-      final file = File(filePath);
-      final stream = _youtubeExplode.videos.streamsClient.get(streamInfo);
-
-      final output = file.openWrite();
-      var received = 0;
-      final total = streamInfo.size.totalBytes;
-
-      await for (final chunk in stream) {
-        output.add(chunk);
-        received += chunk.length;
-        final progress = 0.3 + (received / total * 0.6); // 30-90% for download
-        onProgress?.call(progress,
-            'Downloading: ${(received / 1024 / 1024).toStringAsFixed(1)} MB');
+      if (manifest.muxed.isNotEmpty) {
+        final streamInfo = manifest.muxed.withHighestBitrate();
+        PipelineTrace.record('download', {
+          'streams': 'muxed',
+          'video': streamInfo.qualityLabel,
+        });
+        await _saveYouTubeStreams({streamInfo: filePath}, onProgress);
+      } else {
+        // Some videos only come as separate video and audio streams.
+        final streams = YouTubeStreamPicker.separate(manifest);
+        if (streams == null) {
+          throw VideoException('No suitable video stream found',
+              code: 'NO_STREAM');
+        }
+        PipelineTrace.record('download', {
+          'streams': 'separate',
+          'video': streams.video.qualityLabel,
+          'audioTrack': streams.audio.audioTrack?.id,
+        });
+        final videoPart = '$filePath.video.mp4';
+        final audioPart = '$filePath.audio.m4a';
+        try {
+          await _saveYouTubeStreams({
+            streams.video: videoPart,
+            streams.audio: audioPart,
+          }, onProgress);
+          onProgress?.call(0.95, 'Combining video and audio...');
+          await _combineVideoAndAudio(videoPart, audioPart, filePath);
+        } finally {
+          for (final part in [File(videoPart), File(audioPart)]) {
+            if (await part.exists()) await part.delete();
+          }
+        }
       }
-
-      await output.close();
 
       onProgress?.call(1.0, 'Download complete!');
 
@@ -315,6 +391,60 @@ class VideoService {
           code: 'YOUTUBE_DOWNLOAD_FAILED');
     } finally {
       _youtubeExplode.close();
+    }
+  }
+
+  /// Downloads each stream to its path, reporting 30-90% across all of them.
+  Future<void> _saveYouTubeStreams(
+    Map<StreamInfo, String> streams,
+    ProgressCallback? onProgress,
+  ) async {
+    final total =
+        streams.keys.fold(0, (sum, info) => sum + info.size.totalBytes);
+    var received = 0;
+
+    for (final MapEntry(key: info, value: filePath) in streams.entries) {
+      final output = File(filePath).openWrite();
+      try {
+        await for (final chunk
+            in _youtubeExplode.videos.streamsClient.get(info)) {
+          output.add(chunk);
+          received += chunk.length;
+          onProgress?.call(0.3 + (received / total * 0.6),
+              'Downloading: ${(received / 1024 / 1024).toStringAsFixed(1)} MB');
+        }
+      } finally {
+        await output.close();
+      }
+    }
+  }
+
+  /// Puts a video-only and an audio-only file into one MP4, without
+  /// re-encoding.
+  Future<void> _combineVideoAndAudio(
+    String videoPath,
+    String audioPath,
+    String outputPath,
+  ) async {
+    final session = await FFmpegKit.executeWithArguments([
+      '-y',
+      '-i',
+      videoPath,
+      '-i',
+      audioPath,
+      '-map',
+      '0:v:0',
+      '-map',
+      '1:a:0',
+      '-c',
+      'copy',
+      outputPath,
+    ]);
+    if (!ReturnCode.isSuccess(await session.getReturnCode())) {
+      throw VideoException(
+        'Could not combine video and audio: ${await session.getOutput()}',
+        code: 'COMBINE_FAILED',
+      );
     }
   }
 
