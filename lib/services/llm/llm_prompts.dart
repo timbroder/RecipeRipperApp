@@ -12,6 +12,9 @@ import 'dart:convert';
 /// Foundation Models is given the output's structure by the iOS bridge
 /// (`GeneratedRecipe`), so its instructions don't describe JSON. The combined
 /// prompts, for services that return plain text, do.
+///
+/// Don't put example foods in the instructions: Foundation Models copies them
+/// into recipes ("juice of 1 lemon" for a video that says lime).
 class LlmPrompts {
   static const _jsonFormat =
       'Output format: {"title":"NAME","ingredients":["AMOUNT ITEM","AMOUNT ITEM"],"directions":["STEP","STEP"]} ';
@@ -23,7 +26,7 @@ class LlmPrompts {
     return 'You extract recipes from cooking video text'
         '${describeJson ? ' into JSON. $_jsonFormat' : '. '}'
         'List EVERY ingredient mentioned in the text — err on inclusion over omission. '
-        'Preserve quantities and units as stated (e.g. "1 can beans", "0.5 cup cashews", "juice of 1 lemon"). '
+        'Preserve quantities and units as stated. '
         'If no quantity is stated, list the ingredient name alone. '
         'The video title describes the dish style — do not extract title words as separate ingredients. '
         'Directions should be concise imperative steps. '
@@ -50,7 +53,7 @@ class LlmPrompts {
     return 'You extract recipes from video descriptions'
         '${describeJson ? ' into JSON. $_jsonFormat' : '. '}'
         'List EVERY ingredient mentioned in the text — err on inclusion over omission. '
-        'Preserve quantities and units as stated (e.g. "1 can beans", "0.5 cup cashews", "juice of 1 lemon"). '
+        'Preserve quantities and units as stated. '
         'If no quantity is stated, list the ingredient name alone. '
         'The video title describes the dish style — do not extract title words as separate ingredients. '
         'Directions should be concise imperative steps. '

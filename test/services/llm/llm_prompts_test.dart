@@ -18,6 +18,16 @@ void main() {
       });
     });
 
+    test('instructions have no example foods for the model to copy', () {
+      for (final instructions in [
+        LlmPrompts.fullExtractionInstructions(),
+        LlmPrompts.descriptionOnlyInstructions(),
+      ]) {
+        expect(
+            instructions, isNot(matches(RegExp('e\\.g\\.|bean|cashew|lemon'))));
+      }
+    });
+
     group('fullExtractionUserPrompt', () {
       test('generates prompt with text', () {
         final prompt =
